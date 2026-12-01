@@ -169,7 +169,25 @@ ArchiveStorage__Region=eu-west-1
 ArchiveStorage__AccessKey=                   # Boş bırakılırsa IAM role kullanılır
 ArchiveStorage__SecretKey=
 ArchiveStorage__ServiceUrl=http://minio:9000 # MinIO veya S3-uyumlu endpoint (opsiyonel)
+
+# Huawei Cloud OBS (path-style ve AWS'nin yeni checksum başlıklarını kabul etmez)
+ArchiveStorage__Provider=S3
+ArchiveStorage__BucketName=gib-archives
+ArchiveStorage__ServiceUrl=https://obs.tr-west-1.myhuaweicloud.com
+ArchiveStorage__ForcePathStyle=false          # https://<bucket>.obs.tr-west-1.myhuaweicloud.com
+ArchiveStorage__ChecksumCalculation=WhenRequired
+ArchiveStorage__UseChunkEncoding=false
+ArchiveStorage__AccessKey=
+ArchiveStorage__SecretKey=
 ```
+
+S3 uyumlu servisler için ek ayarlar (boş bırakılırsa davranış önceki sürümle aynı):
+
+| Ayar | Öntanım | Açıklama |
+|---|---|---|
+| `ForcePathStyle` | `ServiceUrl` varsa `true` | `false`: bucket adı alan adında (virtual-hosted). OBS path-style'ı kabul etmez. |
+| `ChecksumCalculation` | `WhenSupported` | `WhenRequired`: yüklemelere CRC32 checksum'ı (`x-amz-trailer`) eklenmez. |
+| `UseChunkEncoding` | `true` | `false`: yükleme `aws-chunked` yerine tek parça gönderilir. |
 
 ### Sağlık Kontrolü
 
@@ -576,7 +594,7 @@ archives/
     └── edespatch_users_2026-02-16_030000.xml.gz
 ```
 
-Arşivler FileSystem (`/data/gib-archives`) veya S3/MinIO üzerinde saklanabilir.
+Arşivler FileSystem (`/data/gib-archives`) veya S3 uyumlu bir depoda (AWS S3, MinIO, Huawei OBS) saklanabilir.
 
 ---
 

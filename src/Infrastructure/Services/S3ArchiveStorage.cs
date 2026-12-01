@@ -1,3 +1,5 @@
+using Amazon;
+using Amazon.Runtime;
 using Amazon.S3;
 using Amazon.S3.Model;
 using Microsoft.Extensions.Logging;
@@ -7,37 +9,68 @@ using MERSEL.Services.GibUserList.Application.Interfaces;
 namespace MERSEL.Services.GibUserList.Infrastructure.Services;
 
 /// <summary>
-/// AWS S3 veya S3-uyumlu (MinIO) depolama üzerinde arşiv depolama.
-/// Credentials ortam değişkenleri (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY) veya IAM role ile sağlanır.
+/// AWS S3 veya S3-uyumlu (MinIO, Huawei OBS) depolama üzerinde arşiv depolama.
+/// Credentials AccessKey/SecretKey, ortam değişkenleri (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY) veya IAM role ile sağlanır.
 /// </summary>
 public sealed class S3ArchiveStorage : IArchiveStorage, IDisposable
 {
     private readonly IAmazonS3 _s3Client;
     private readonly string _bucketName;
+    private readonly bool _useChunkEncoding;
     private readonly ILogger<S3ArchiveStorage> _logger;
 
     public S3ArchiveStorage(IOptions<ArchiveStorageOptions> options, ILogger<S3ArchiveStorage> logger)
+        : this(options.Value, logger, CreateClient(options.Value))
+    {
+    }
+
+    internal S3ArchiveStorage(ArchiveStorageOptions opts, ILogger<S3ArchiveStorage> logger, IAmazonS3 s3Client)
     {
         _logger = logger;
-        var opts = options.Value;
         _bucketName = opts.BucketName;
+        _useChunkEncoding = opts.UseChunkEncoding;
 
         if (string.IsNullOrWhiteSpace(_bucketName))
             throw new InvalidOperationException(
                 "ArchiveStorage:BucketName yapılandırılmamış. S3 provider için bucket adı zorunludur.");
 
+        _s3Client = s3Client;
+    }
+
+    private static AmazonS3Client CreateClient(ArchiveStorageOptions opts)
+    {
+        var config = CreateConfig(opts);
+        return !string.IsNullOrEmpty(opts.AccessKey) && !string.IsNullOrEmpty(opts.SecretKey)
+            ? new AmazonS3Client(opts.AccessKey, opts.SecretKey, config)
+            : new AmazonS3Client(config);
+    }
+
+    /// <summary>
+    /// Seçeneklerden S3 istemci yapılandırması. ServiceUrl verildiğinde RegionEndpoint geçersizleşir (SDK
+    /// us-east-1 ile imzalar; S3 uyumlu servisler bunu kabul eder).
+    /// </summary>
+    internal static AmazonS3Config CreateConfig(ArchiveStorageOptions opts)
+    {
         var config = new AmazonS3Config();
         if (!string.IsNullOrEmpty(opts.Region))
-            config.RegionEndpoint = Amazon.RegionEndpoint.GetBySystemName(opts.Region);
+            config.RegionEndpoint = RegionEndpoint.GetBySystemName(opts.Region);
         if (!string.IsNullOrEmpty(opts.ServiceUrl))
         {
             config.ServiceURL = opts.ServiceUrl;
-            config.ForcePathStyle = true;
+            config.ForcePathStyle = opts.ForcePathStyle ?? true;
+        }
+        else if (opts.ForcePathStyle is { } forcePathStyle)
+        {
+            config.ForcePathStyle = forcePathStyle;
         }
 
-        _s3Client = !string.IsNullOrEmpty(opts.AccessKey) && !string.IsNullOrEmpty(opts.SecretKey)
-            ? new AmazonS3Client(opts.AccessKey, opts.SecretKey, config)
-            : new AmazonS3Client(config);
+        if (opts.ChecksumCalculation == S3ChecksumCalculation.WhenRequired)
+        {
+            config.RequestChecksumCalculation = RequestChecksumCalculation.WHEN_REQUIRED;
+            config.ResponseChecksumValidation = ResponseChecksumValidation.WHEN_REQUIRED;
+        }
+
+        return config;
     }
 
     public async Task SaveAsync(string fileName, Stream content, CancellationToken ct)
@@ -51,7 +84,8 @@ public sealed class S3ArchiveStorage : IArchiveStorage, IDisposable
             BucketName = _bucketName,
             Key = fileName,
             InputStream = content,
-            ContentType = contentType
+            ContentType = contentType,
+            UseChunkEncoding = _useChunkEncoding
         };
 
         await _s3Client.PutObjectAsync(request, ct);
